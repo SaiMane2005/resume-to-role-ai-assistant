@@ -1,29 +1,45 @@
-import React, { useState, useRef } from 'react'
+import { useState, useRef } from 'react'
 import "../style/home.scss"
 import { useInterview } from '../hooks/useInterview.js'
-import { useNavigate } from 'react-router'
+import { Link, useNavigate } from 'react-router'
+import { generateInterviewReport } from '../services/interview.api.js'
 
 const Home = () => {
 
-    const { loading, generateReport,reports } = useInterview()
+    const { loading, error: historyError, reports } = useInterview()
     const [ jobDescription, setJobDescription ] = useState("")
     const [ selfDescription, setSelfDescription ] = useState("")
+    const [ generating, setGenerating ] = useState(false)
+    const [ reportError, setReportError ] = useState(null)
     const resumeInputRef = useRef()
 
     const navigate = useNavigate()
 
     const handleGenerateReport = async () => {
-        const resumeFile = resumeInputRef.current.files[ 0 ]
-        const data = await generateReport({ jobDescription, selfDescription, resumeFile })
-        navigate(`/interview/${data._id}`)
-    }
+        if (generating) return
+        setReportError(null)
+        const resumeFile = resumeInputRef.current.files[0]
+        const job = jobDescription.trim()
+        const profile = selfDescription.trim()
+        let validationMessage
+        if (!job) validationMessage = 'Enter a job description.'
+        else if (!resumeFile && !profile) validationMessage = 'Upload a PDF resume or enter a self-description.'
+        else if (resumeFile && !/\.pdf$/i.test(resumeFile.name)) validationMessage = 'Upload your resume as a PDF.'
+        else if (resumeFile?.size > 3 * 1024 * 1024) validationMessage = 'Your resume must be 3 MB or smaller.'
+        if (validationMessage) {
+            setReportError(new Error(validationMessage))
+            return
+        }
 
-    if (loading) {
-        return (
-            <main className='loading-screen'>
-                <h1>Loading your interview plan...</h1>
-            </main>
-        )
+        setGenerating(true)
+        try {
+            const report = await generateInterviewReport({ jobDescription: job, selfDescription: profile, resumeFile })
+            navigate(`/interview/${report._id}`)
+        } catch (error) {
+            setReportError(error)
+        } finally {
+            setGenerating(false)
+        }
     }
 
     return (
@@ -54,7 +70,7 @@ const Home = () => {
                             placeholder={`Paste the full job description here...\ne.g. 'Senior Frontend Engineer at Google requires proficiency in React, TypeScript, and large-scale system design...'`}
                             maxLength={5000}
                         />
-                        <div className='char-counter'>0 / 5000 chars</div>
+                        <div className='char-counter'>{jobDescription.length} / 5000 chars</div>
                     </div>
 
                     {/* Vertical Divider */}
@@ -80,8 +96,8 @@ const Home = () => {
                                     <svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="16 16 12 12 8 16" /><line x1="12" y1="12" x2="12" y2="21" /><path d="M20.39 18.39A5 5 0 0 0 18 9h-1.26A8 8 0 1 0 3 16.3" /></svg>
                                 </span>
                                 <p className='dropzone__title'>Click to upload or drag &amp; drop</p>
-                                <p className='dropzone__subtitle'>PDF or DOCX (Max 5MB)</p>
-                                <input ref={resumeInputRef} hidden type='file' id='resume' name='resume' accept='.pdf,.docx' />
+                                <p className='dropzone__subtitle'>PDF (Max 3 MB)</p>
+                                <input ref={resumeInputRef} hidden type='file' id='resume' name='resume' accept='.pdf,application/pdf' />
                             </label>
                         </div>
 
@@ -112,17 +128,31 @@ const Home = () => {
 
                 {/* Card Footer */}
                 <div className='interview-card__footer'>
-                    <span className='footer-info'>AI-Powered Strategy Generation &bull; Approx 30s</span>
+                    <span className='footer-info' role='status'>
+                        {generating ? 'Generating your interview plan…' : 'AI-Powered Strategy Generation • Approx 30s'}
+                    </span>
                     <button
                         onClick={handleGenerateReport}
+                        disabled={generating}
                         className='generate-btn'>
                         <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l2.4 7.4H22l-6.2 4.5 2.4 7.4L12 17l-6.2 4.3 2.4-7.4L2 9.4h7.6z" /></svg>
                         Generate My Interview Strategy
                     </button>
                 </div>
+                {reportError && (
+                    <p className='report-error' role='alert'>
+                        {reportError.message} {reportError.status === 401 && <Link to='/login'>Sign in</Link>}
+                    </p>
+                )}
             </div>
 
             {/* Recent Reports List */}
+            {loading && <p role='status'>Loading recent interview plans…</p>}
+            {historyError && (
+                <p role='alert'>
+                    Couldn’t load recent interview plans. {historyError.message} {historyError.status === 401 && <Link to='/login'>Sign in</Link>}
+                </p>
+            )}
             {reports.length > 0 && (
                 <section className='recent-reports'>
                     <h2>My Recent Interview Plans</h2>

@@ -1,8 +1,29 @@
-const pdfParse = require("pdf-parse")
+const { PDFParse } = require("pdf-parse")
+const { isObjectIdOrHexString } = require("mongoose")
 const { generateInterviewReport, generateResumePdf } = require("../services/ai.service")
 const interviewReportModel = require("../models/interviewReport.model")
+const { RequestError } = require("../middlewares/error.middleware")
 
+async function readResume(file) {
+    if (!/\.pdf$/i.test(file.originalname)) {
+        throw new RequestError(415, "INVALID_RESUME_TYPE", "Upload your resume as a PDF.")
+    }
 
+    const parser = new PDFParse({ data: file.buffer })
+    let text
+    try {
+        const result = await parser.getText()
+        text = result.pages.map(page => page.text.trim()).filter(Boolean).join("\n\n")
+    } catch {
+        throw new RequestError(422, "UNREADABLE_RESUME", "We couldn’t open that PDF. Try an unlocked PDF or enter a self-description.")
+    } finally {
+        await parser.destroy()
+    }
+    if (!text) {
+        throw new RequestError(422, "EMPTY_RESUME", "This PDF has no selectable text. Upload a text-based PDF or enter a self-description.")
+    }
+    return text
+}
 
 
 /**
@@ -10,22 +31,34 @@ const interviewReportModel = require("../models/interviewReport.model")
  */
 async function generateInterViewReportController(req, res) {
 
-    const resumeContent = await (new pdfParse.PDFParse(Uint8Array.from(req.file.buffer))).getText()
-    const { selfDescription, jobDescription } = req.body
+    const jobDescription = typeof req.body?.jobDescription === "string" ? req.body.jobDescription.trim() : ""
+    const selfDescription = typeof req.body?.selfDescription === "string" ? req.body.selfDescription.trim() : ""
+    if (!jobDescription) {
+        throw new RequestError(400, "MISSING_JOB_DESCRIPTION", "Enter a job description to generate an interview report.")
+    }
+    if (!req.file && !selfDescription) {
+        throw new RequestError(400, "MISSING_PROFILE", "Upload a PDF resume or enter a self-description.")
+    }
 
+    const resume = req.file ? await readResume(req.file) : ""
     const interViewReportByAi = await generateInterviewReport({
-        resume: resumeContent.text,
+        resume,
         selfDescription,
         jobDescription
     })
 
-    const interviewReport = await interviewReportModel.create({
-        user: req.user.id,
-        resume: resumeContent.text,
-        selfDescription,
-        jobDescription,
-        ...interViewReportByAi
-    })
+    let interviewReport
+    try {
+        interviewReport = await interviewReportModel.create({
+            ...interViewReportByAi,
+            user: req.user.id,
+            resume,
+            selfDescription,
+            jobDescription
+        })
+    } catch {
+        throw new RequestError(503, "REPORT_SAVE_FAILED", "Your interview report couldn’t be saved. Please try again.")
+    }
 
     res.status(201).json({
         message: "Interview report generated successfully.",
@@ -41,7 +74,9 @@ async function getInterviewReportByIdController(req, res) {
 
     const { interviewId } = req.params
 
-    const interviewReport = await interviewReportModel.findOne({ _id: interviewId, user: req.user.id })
+    const interviewReport = isObjectIdOrHexString(interviewId)
+        ? await interviewReportModel.findOne({ _id: interviewId, user: req.user.id })
+        : null
 
     if (!interviewReport) {
         return res.status(404).json({
@@ -75,7 +110,9 @@ async function getAllInterviewReportsController(req, res) {
 async function generateResumePdfController(req, res) {
     const { interviewReportId } = req.params
 
-    const interviewReport = await interviewReportModel.findById(interviewReportId)
+    const interviewReport = isObjectIdOrHexString(interviewReportId)
+        ? await interviewReportModel.findOne({ _id: interviewReportId, user: req.user.id })
+        : null
 
     if (!interviewReport) {
         return res.status(404).json({
@@ -92,7 +129,7 @@ async function generateResumePdfController(req, res) {
         "Content-Disposition": `attachment; filename=resume_${interviewReportId}.pdf`
     })
 
-    res.send(pdfBuffer)
+    res.send(Buffer.from(pdfBuffer))
 }
 
 module.exports = { generateInterViewReportController, getInterviewReportByIdController, getAllInterviewReportsController, generateResumePdfController }

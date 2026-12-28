@@ -2,6 +2,7 @@ const userModel=require('../models/user.model');
 const bcrypt = require('bcrypt');
 const jwt=require('jsonwebtoken');
 const tokenBlacklistModel=require('../models/blacklist.model');
+const { RequestError } = require('../middlewares/error.middleware');
 
 
 
@@ -11,43 +12,39 @@ const tokenBlacklistModel=require('../models/blacklist.model');
  * @access Public
  */
 async function registerUserController(req,res){
-    const {username,email,password} = req.body || {};
+    const { username, email, password } = req.body || {};
+    if (typeof username !== 'string' || !username.trim()
+        || typeof email !== 'string' || !email.trim()
+        || typeof password !== 'string' || !password) {
+        throw new RequestError(400, 'INVALID_REGISTRATION', 'Please provide a username, email, and password.');
+    }
 
-   if(!username || !email || !password){
-    return res.status(400).json(
-        {message:'Please provide username,email and password'}
-    );
-   }
-   const isUserExist=await userModel.findOne({
-    $or:[
-        {username},
-        {email}
-    ]
-   });
+    const jwtSecret = process.env.JWT_SECRET;
+    if (!jwtSecret?.trim()) {
+        throw new RequestError(503, 'AUTH_UNAVAILABLE', 'Registration is temporarily unavailable. Please try again later.');
+    }
 
-   if(isUserExist){
-        return res.status(400).json({message:'User already exists'});
-   }else{
-    const hashedPassword=await bcrypt.hash(password,10);
-    const user=await userModel.create({
-        username,
-        email,
-        password:hashedPassword
+    const duplicateAccount = () => new RequestError(409, 'USER_ALREADY_EXISTS', 'That username or email is already in use.');
+    if (await userModel.findOne({ $or: [{ username }, { email }] })) {
+        throw duplicateAccount();
+    }
+
+    const hashedPassword = await bcrypt.hash(password, 10);
+    let user;
+    try {
+        user = await userModel.create({ username, email, password: hashedPassword });
+    } catch (error) {
+        if (error.code === 11000) throw duplicateAccount();
+        throw error;
+    }
+
+    const token = jwt.sign({ id: user._id, username: user.username }, jwtSecret, { expiresIn: '1d' });
+    res.cookie('token', token);
+    return res.status(201).json({
+        message: 'User registered successfully',
+        user: { id: user._id, username: user.username, email: user.email },
+        token
     });
-
-    const token=jwt.sign(
-        {id:user._id,username:user.username},
-        process.env.JWT_SECRET,{expiresIn:'1d'}
-    );
-    res.cookie('token',token)
-
-
-    return res.status(201).json({message:'User registered successfully',user:{
-        id:user._id,
-        username:user.username,
-        email:user.email
-    }, token });
-   }
 }
 
    /**
@@ -57,7 +54,10 @@ async function registerUserController(req,res){
     */
 
    async function loginUserController(req,res){
-    const {email,password}=req.body;
+    const {email,password}=req.body || {};
+    if (typeof email !== 'string' || !email.trim() || typeof password !== 'string' || !password) {
+        throw new RequestError(400, 'INVALID_LOGIN', 'Enter your email and password to sign in.');
+    }
     const user=await userModel.findOne({email});
     if(!user){
         return res.status(400).json({message:'Invalid email or password'});
@@ -104,6 +104,10 @@ async function logoutUserController(req,res){
 async function getMeController(req,res){
     const userId=req.user.id;
     const user=await userModel.findById(userId).select('-password');
+    if (!user) {
+        res.clearCookie('token');
+        throw new RequestError(401, 'SESSION_EXPIRED', 'Your session has expired. Please sign in again.');
+    }
     res.status(200).json({
         message:'User details fetched successfully',
         user:{id:user._id,

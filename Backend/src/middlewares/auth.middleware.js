@@ -1,24 +1,28 @@
 const jwt=require('jsonwebtoken');
 const tokenBlacklistModel=require('../models/blacklist.model');
+const { RequestError } = require('./error.middleware');
 
 
 async function authUser(req,res,next){
-    const token=req.cookies.token;
-    if(!token){
-        return res.status(401).json({message:'Access denied. No token provided.'});
+    const token = req.cookies?.token;
+    if (!token) {
+        throw new RequestError(401, 'SIGN_IN_REQUIRED', 'Please sign in to continue.');
     }
 
-    const isTokenBlacklisted=await tokenBlacklistModel.findOne({token});
-    if(isTokenBlacklisted){
-        return res.status(401).json({message:'Token is invlidated. Please login again.'});
+    if (!process.env.JWT_SECRET?.trim()) {
+        throw new RequestError(503, 'AUTH_UNAVAILABLE', 'Sign-in is temporarily unavailable. Please try again later.');
     }
-    try{
-        const decoded=jwt.verify(token,process.env.JWT_SECRET);
-        //decoded retuns the payload of the token which contains userId and email. We can use this information to identify the user in the next middleware or controller.
-        req.user=decoded;
-        next();
-    }catch(err){
-        return res.status(400).json({message:'Invalid token.'});
+    try {
+        req.user = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
+    } catch {
+        res.clearCookie('token');
+        throw new RequestError(401, 'SESSION_EXPIRED', 'Your session has expired. Please sign in again.');
     }
+
+    if (await tokenBlacklistModel.findOne({ token })) {
+        res.clearCookie('token');
+        throw new RequestError(401, 'SESSION_EXPIRED', 'Your session has expired. Please sign in again.');
+    }
+    next();
 }
 module.exports={authUser};
