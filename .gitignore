@@ -1,13 +1,45 @@
-node_modules
+# Dependencies
+node_modules/
+
+# Environment variables
 .env
+.env.*
+!.env.example
 
-dist
-build
+# Production builds
+dist/
+build/
 
-.vscode
+# Testing
+coverage/
 
+# Log files
+logs/
+*.log
+
+# IDE configuration
+.vscode/
+.idea/
+
+# Operating system files
 .DS_Store
+Thumbs.db
 
-npm-debug.log
+# Compressed files
+*.zip
+*.rar
+*.7z
 
-coverage
+# Temporary files
+*.tmp
+*.temp
+
+# Private keys
+*.pem
+*.key
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
