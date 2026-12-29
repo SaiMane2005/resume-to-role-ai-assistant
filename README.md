@@ -32,6 +32,8 @@ Nginx allows up to 8 MiB for the full request, including multipart fields. The b
 
 Compose applies `Backend/chromium-seccomp.json` so Chromium can create the namespaces needed for its Linux sandbox. The profile adds Chromium's user, PID, and network namespace rules to Docker's default syscall allowlist. Chromium and Node run as the image's non-root user. A Linux deployment must support unprivileged user namespaces and apply the same profile. The bundled profile is adapted from [Moby's Apache-2.0 seccomp profile](https://github.com/moby/profiles/blob/8c7b0d245fcc96dcb12ded02e1c2a976933cda90/seccomp/default.json), with the license in `Backend/chromium-seccomp.LICENSE`.
 
+The backend image uses npm to install dependencies in a build stage. Its runtime stage starts the same Node entry point used by the local `npm start` command. The frontend runtime removes unused Nginx modules, refreshes the Alpine packages, and runs Nginx as its unprivileged user.
+
 ## Run locally
 
 Use Node 22.18 or newer in the Node 22 series, or Node 24 or newer. If you have no local backend environment file yet, copy `Backend/.env.example` to `Backend/src/.env` and fill in your private settings. Existing shell environment variables take precedence. The backend can run locally without a Gemini key for authentication and health checks. AI features require a key.
@@ -74,3 +76,38 @@ Use the configured backend port in these commands. Health returns 200 as soon as
 ## Regression checks
 
 Run `npm test` in `Backend` and `npm run lint` and `npm run build` in `Frontend`. After the build, run `npm run test:browser` in `Backend`. The browser regression uses a build with the default same-origin API setting. Run `npm audit` from each app directory.
+
+## GitHub Actions and container releases
+
+The `CI/CD` workflow runs on pull requests targeting `main`, pushes to `main`, and manual runs from the Actions tab. Only a successful push run on `main` can publish packages.
+
+1. **Test the application.** Node 24 matches the Dockerfiles. CI caches npm downloads for both lockfiles, uses `npm ci`, runs the backend test suite with mocked services, and lints and builds the frontend.
+2. **Build and test images.** Buildx builds both Linux AMD64 images and reuses GitHub Actions layer caches. Updates to the shared cache come from pushes to `main`. Compose validates quietly and starts the built images on a private, egress-disabled network with a disposable MongoDB instance. Checks cover image configuration, Nginx routing, liveness, readiness, and the browser regression against the built frontend. The browser uses the backend image’s Chromium and Compose seccomp profile. The test stack is removed after the run.
+3. **Scan and publish.** Trivy scans the source tree and both image archives. The publish job receives those same archives after the required checks pass. It publishes full commit-SHA tags, then updates `latest` if the commit is still the tip of `main`. Use the SHA tags to pull a matching frontend and backend.
+
+### Security gates
+
+- **npm audit** covers runtime and development dependencies in both apps. High and critical findings fail the job. Lower-severity findings remain visible in the audit output.
+- **Trivy** scans for vulnerable dependencies, secrets, and configuration issues. High and critical vulnerabilities with a scanner-reported fixed version block publication. High and critical secret findings or misconfigurations also block publication. Unfixed high and critical vulnerabilities appear in the Actions summary for review. The summary includes counts for lower severities. Raw scanner reports and secret match contents stay off the logs and artifact store.
+- Registry, scanner, and test errors fail the run. Investigate unresolved findings in the relevant job summary or npm audit output, then update the affected package, base image, or configuration and rerun the checks.
+
+### Repository and package settings
+
+Enable GitHub Actions and permit the pinned GitHub and Docker actions in the repository or organization policy. Use the standard `ubuntu-24.04` GitHub-hosted runner. Keep the workflow default token permissions at read-only. The publish job explicitly requests `packages: write` and `contents: read` for the built-in `GITHUB_TOKEN`. Test jobs use no production secrets or custom repository secrets.
+
+For existing GHCR packages with these names, grant this repository write access under each package’s **Manage Actions access** settings. Package visibility controls who can pull the images. For private images, sign in to `ghcr.io` with a GitHub account that has package read access and a classic token with `read:packages`, passed through `docker login --password-stdin`.
+
+```sh
+docker pull ghcr.io/saimane2005/resume-to-role-ai-assistant-backend:latest
+docker pull ghcr.io/saimane2005/resume-to-role-ai-assistant-frontend:latest
+```
+
+Replace `latest` with the full commit SHA shown in the successful Actions run to pull a specific build.
+
+### Run, check and troubleshoot
+
+1. Open a pull request into `main`. In **Actions → CI/CD**, open the run and review both validation jobs and the Trivy job summary. Require both validation checks in the branch rules for `main`.
+2. Merge a passing PR through your normal review process. The resulting push runs the checks again, then publishes both packages. Inspect the **Publish verified images to GHCR** job and the repository’s **Packages** page.
+3. Once the workflow is on the default branch, use **Actions → CI/CD → Run workflow** to run validation manually.
+
+If the browser fails to launch, inspect the Docker Compose logs and verify the runner supports unprivileged user namespaces and uses the repository’s Chromium seccomp profile. If readiness stays at `503`, check the disposable MongoDB health log and the container network. If publishing returns `403`, check the package’s Actions access and organization publishing policy. If the verified image artifact expired, rerun all jobs to rebuild and rescan it.

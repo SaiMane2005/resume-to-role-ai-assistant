@@ -1,0 +1,159 @@
+name: CI/CD
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  tests:
+    name: Tests, frontend build and npm audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Node 24 and npm cache
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            Backend/package-lock.json
+            Frontend/package-lock.json
+      - name: Install backend dependencies
+        working-directory: Backend
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: 'true'
+        run: npm ci --no-audit --no-fund
+      - name: Run backend regressions with mocked services
+        working-directory: Backend
+        run: npm test
+      - name: Install frontend dependencies
+        working-directory: Frontend
+        run: npm ci --no-audit --no-fund
+      - name: Lint and build the frontend
+        working-directory: Frontend
+        run: |
+          npm run lint
+          npm run build
+      - name: Audit both npm dependency trees
+        run: |
+          failed=0
+          npm --prefix Backend audit --audit-level=high || failed=1
+          npm --prefix Frontend audit --audit-level=high || failed=1
+          exit "$failed"
+
+  containers:
+    name: Image builds, security and container regressions
+    needs: tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build backend image
+        id: backend_image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ./Backend
+          platforms: linux/amd64
+          load: true
+          pull: true
+          tags: resume-to-role-ci-backend:latest
+          cache-from: type=gha,scope=resume-backend
+          cache-to: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'type=gha,scope=resume-backend,mode=max' || '' }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+      - name: Build frontend image
+        id: frontend_image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ./Frontend
+          platforms: linux/amd64
+          load: true
+          pull: true
+          no-cache-filters: runtime
+          tags: resume-to-role-ci-frontend:latest
+          cache-from: type=gha,scope=resume-frontend
+          cache-to: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'type=gha,scope=resume-frontend,mode=max' || '' }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+      - name: Verify Compose, reverse proxy, MongoDB readiness and browser regression
+        run: python3 .github/ci/compose-smoke.py
+      - name: Export and scan exactly the images eligible for publication
+        if: ${{ !cancelled() && steps.backend_image.outcome == 'success' && steps.frontend_image.outcome == 'success' }}
+        run: python3 .github/ci/scan-images.py "$RUNNER_TEMP"
+      - name: Hand the verified image archives to the publish job
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verified-images
+          path: ${{ runner.temp }}/release-images/*.tar.gz
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: true
+
+  publish:
+    name: Publish verified images to GHCR
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [tests, containers]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Download image archives from this run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: verified-images
+          path: ${{ runner.temp }}/verified-images
+      - name: Push commit tags and promote current main to latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          prefix="ghcr.io/${GITHUB_REPOSITORY,,}"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io >/dev/null' EXIT
+
+          for app in backend frontend; do
+            docker image load --input "$RUNNER_TEMP/verified-images/$app.tar.gz"
+            revision="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "resume-to-role-ci-$app:latest")"
+            if [[ "$revision" != "$GITHUB_SHA" ]]; then
+              echo "The $app image label does not match this run's commit."
+              exit 1
+            fi
+            docker image tag "resume-to-role-ci-$app:latest" "$prefix-$app:$GITHUB_SHA"
+          done
+          for app in backend frontend; do
+            docker image push "$prefix-$app:$GITHUB_SHA"
+          done
+
+          main_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')"
+          if [[ "$main_sha" != "$GITHUB_SHA" ]]; then
+            echo "Main has advanced. Published commit tags only."
+            exit 0
+          fi
+          for app in backend frontend; do
+            docker image tag "$prefix-$app:$GITHUB_SHA" "$prefix-$app:latest"
+            docker image push "$prefix-$app:latest"
+          done
