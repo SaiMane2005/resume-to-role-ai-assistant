@@ -1,0 +1,37 @@
+name: resume-to-role
+
+services:
+  backend:
+    build: ./Backend
+    env_file:
+      - path: ${BACKEND_ENV_FILE:-./Backend/src/.env}
+    environment:
+      NODE_ENV: ${BACKEND_NODE_ENV:-development}
+      PORT: "${BACKEND_PORT:-3000}"
+    expose:
+      - "${BACKEND_PORT:-3000}"
+    restart: unless-stopped
+    stop_grace_period: 130s
+    shm_size: 256m
+    security_opt:
+      - no-new-privileges:true
+      - seccomp=./Backend/chromium-seccomp.json
+    networks:
+      - app
+
+  frontend:
+    build: ./Frontend
+    environment:
+      BACKEND_PORT: "${BACKEND_PORT:-3000}"
+    ports:
+      - "127.0.0.1:8082:8080"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - app
+
+networks:
+  app:
+    driver: bridge

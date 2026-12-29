@@ -20,3 +20,4 @@
 **/*.tgz
 **/*.7z
 **/*.rar
+src/*.test.cjs
