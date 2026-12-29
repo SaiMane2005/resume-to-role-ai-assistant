@@ -1,32 +1,111 @@
-const app = require('./app');
-const connectDB = require('./config/database');
+const { createServer } = require("node:http")
+const { ConfigError, readConfig } = require("./config/env")
+const createApp = require("./app")
+const { connectDB, disconnectDB } = require("./config/database")
 
-async function startServer() {
-    if (!process.env.MONGO_URI?.trim() || !process.env.JWT_SECRET?.trim()) {
-        console.error('Set MONGO_URI and JWT_SECRET in the backend environment before starting the server.');
-        process.exitCode = 1;
-        return;
-    }
+const databaseRetryDelayMs = 5000
+const databaseShutdownGraceMs = 5000
 
-    try {
-        await connectDB();
-    } catch {
-        console.error('Could not connect to MongoDB. Check the backend connection settings and Atlas network access.');
-        process.exitCode = 1;
-        return;
-    }
+function startServer(config) {
+    const app = createApp(config)
+    const server = createServer(app)
+    let connectionAttempt
+    let retryTimer
+    let shutdownPromise
 
-    app.listen(3000, (error) => {
-        if (error) {
-            if (error.code === 'EADDRINUSE') {
-                console.error('Port 3000 is already in use. Stop the existing server before restarting.');
-            } else {
-                console.error('Could not listen on port 3000.');
-            }
-            return process.exit(1);
+    async function connect() {
+        try {
+            await connectDB(config.mongoUri)
+            if (!app.locals.shuttingDown) console.log("Connected to MongoDB.")
+        } catch {
+            if (app.locals.shuttingDown) return
+            console.error("Could not connect to MongoDB. Retrying.")
+            retryTimer = setTimeout(beginConnection, databaseRetryDelayMs)
         }
-        console.log('Server is running on port 3000');
-    });
+    }
+
+    function beginConnection() {
+        connectionAttempt = connect()
+    }
+
+    function onSignal() {
+        if (shutdownPromise) return
+        void shutdown().then(() => process.exit(process.exitCode || 0))
+    }
+
+    function shutdown() {
+        if (shutdownPromise) return shutdownPromise
+        app.locals.shuttingDown = true
+        clearTimeout(retryTimer)
+
+        shutdownPromise = (async () => {
+            const forceExit = setTimeout(() => {
+                console.error("Shutdown deadline exceeded.")
+                process.exit(1)
+            }, config.shutdownTimeoutMs + databaseShutdownGraceMs)
+            const drainTimer = setTimeout(() => {
+                console.error("HTTP drain deadline exceeded. Closing remaining connections.")
+                server.closeAllConnections()
+            }, config.shutdownTimeoutMs)
+
+            try {
+                await new Promise((resolve, reject) => server.close(error => {
+                    if (error && error.code !== "ERR_SERVER_NOT_RUNNING") return reject(error)
+                    resolve()
+                }))
+            } catch {
+                console.error("Could not close the HTTP server cleanly.")
+                process.exitCode = 1
+            } finally {
+                clearTimeout(drainTimer)
+            }
+
+            try {
+                if (connectionAttempt) {
+                    await connectionAttempt
+                    await disconnectDB()
+                }
+            } catch {
+                console.error("Could not close MongoDB connections cleanly.")
+                process.exitCode = 1
+            } finally {
+                clearTimeout(forceExit)
+                process.off("SIGTERM", onSignal)
+                process.off("SIGINT", onSignal)
+            }
+        })()
+        return shutdownPromise
+    }
+
+    process.on("SIGTERM", onSignal)
+    process.on("SIGINT", onSignal)
+
+    server.once("listening", () => {
+        if (app.locals.shuttingDown) return
+        console.log(`Server is listening on port ${server.address().port}.`)
+        beginConnection()
+    })
+    server.on("error", error => {
+        if (error.code === "EADDRINUSE") {
+            console.error(`Port ${config.port} is already in use. Stop the existing server before restarting.`)
+        } else {
+            console.error("Could not listen for HTTP requests.")
+        }
+        process.exitCode = 1
+        void shutdown()
+    })
+
+    server.listen(config.port, "0.0.0.0")
+    return { server, shutdown }
 }
 
-startServer();
+if (require.main === module) {
+    try {
+        startServer(readConfig())
+    } catch (error) {
+        console.error(error instanceof ConfigError ? error.message : "Could not start the server.")
+        process.exitCode = 1
+    }
+}
+
+module.exports = { startServer }

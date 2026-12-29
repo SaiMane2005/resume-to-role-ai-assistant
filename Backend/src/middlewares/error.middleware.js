@@ -9,7 +9,7 @@ class RequestError extends Error {
 }
 
 function errorHandler(error, req, res, next) {
-    if (res.headersSent) return next(error)
+    if (res.headersSent) return res.destroy()
 
     if (error instanceof multer.MulterError) {
         error = error.code === "LIMIT_FILE_SIZE"
