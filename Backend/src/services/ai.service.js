@@ -28,8 +28,7 @@ const resumePdfSchema = z.object({
     html: requiredText.describe("The resume as HTML")
 })
 
-async function generateStructuredContent(prompt, schema) {
-    const apiKey = process.env.GOOGLE_GENAI_API_KEY?.trim()
+async function generateStructuredContent(apiKey, prompt, schema) {
     if (!apiKey) {
         throw new RequestError(503, "AI_NOT_CONFIGURED", "AI generation is currently unavailable. Ask the app administrator to check the Gemini configuration.")
     }
@@ -66,17 +65,17 @@ async function generateStructuredContent(prompt, schema) {
     }
 }
 
-async function generateInterviewReport({ resume, selfDescription, jobDescription }) {
+async function generateInterviewReport(apiKey, { resume, selfDescription, jobDescription }) {
     const prompt = `Generate an interview report for a candidate with the following details:
 Resume: ${resume}
 Self Description: ${selfDescription}
 Job Description: ${jobDescription}`
 
-    return generateStructuredContent(prompt, interviewReportSchema)
+    return generateStructuredContent(apiKey, prompt, interviewReportSchema)
 }
 
 async function generatePdfFromHtml(htmlContent) {
-    const browser = await puppeteer.launch()
+    const browser = await puppeteer.launch({ handleSIGINT: false, handleSIGTERM: false })
     try {
         const page = await browser.newPage()
         await page.setContent(htmlContent, { waitUntil: "networkidle0" })
@@ -89,7 +88,7 @@ async function generatePdfFromHtml(htmlContent) {
     }
 }
 
-async function generateResumePdf({ resume, selfDescription, jobDescription }) {
+async function generateResumePdf(apiKey, { resume, selfDescription, jobDescription }) {
     const prompt = `Generate a one- or two-page resume for a candidate with the following details:
 Resume: ${resume}
 Self Description: ${selfDescription}
@@ -97,7 +96,7 @@ Job Description: ${jobDescription}
 
 Return a JSON object with a single "html" field containing the resume. Tailor it to the job description and highlight the candidate's relevant experience and strengths. Use natural language, a simple professional design, and formatting that keeps the text easy to read and parse by an applicant tracking system.`
 
-    const { html } = await generateStructuredContent(prompt, resumePdfSchema)
+    const { html } = await generateStructuredContent(apiKey, prompt, resumePdfSchema)
     return generatePdfFromHtml(html)
 }
 

@@ -41,7 +41,7 @@ async function generateInterViewReportController(req, res) {
     }
 
     const resume = req.file ? await readResume(req.file) : ""
-    const interViewReportByAi = await generateInterviewReport({
+    const interViewReportByAi = await generateInterviewReport(req.app.locals.config.aiApiKey, {
         resume,
         selfDescription,
         jobDescription
@@ -122,7 +122,7 @@ async function generateResumePdfController(req, res) {
 
     const { resume, jobDescription, selfDescription } = interviewReport
 
-    const pdfBuffer = await generateResumePdf({ resume, jobDescription, selfDescription })
+    const pdfBuffer = await generateResumePdf(req.app.locals.config.aiApiKey, { resume, jobDescription, selfDescription })
 
     res.set({
         "Content-Type": "application/pdf",

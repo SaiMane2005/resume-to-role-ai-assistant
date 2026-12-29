@@ -7,13 +7,18 @@ const blacklist = require("./models/blacklist.model")
 const Report = require("./models/interviewReport.model")
 
 mock.method(require("dotenv"), "config", () => ({}))
-process.env.JWT_SECRET = "mock-signing-key"
-process.env.GOOGLE_GENAI_API_KEY = "mock-gemini-key"
-
-const app = require("./app")
+const { readConfig } = require("./config/env")
+const createApp = require("./app")
+const jwtSecret = "mock-signing-key"
+const app = createApp(readConfig({
+    NODE_ENV: "test",
+    MONGO_URI: "mongodb://unused.test",
+    JWT_SECRET: jwtSecret,
+    GOOGLE_GENAI_API_KEY: "mock-gemini-key"
+}))
 const userId = new mongoose.Types.ObjectId().toString()
 const reportId = new mongoose.Types.ObjectId().toString()
-const session = jwt.sign({ id: userId }, process.env.JWT_SECRET)
+const session = jwt.sign({ id: userId }, jwtSecret)
 const validReport = {
     title: "Frontend Engineer",
     matchScore: 80,
@@ -130,7 +135,7 @@ test("extracts PDF text, sends the full Gemini schema, saves the report, and fet
     const reportUrl = origin + "/api/interview/report/" + reportId
     const saved = await realFetch(reportUrl, { headers: { cookie: "token=" + session } })
     assert.equal((await saved.json()).interviewReport.title, validReport.title)
-    const otherUser = jwt.sign({ id: new mongoose.Types.ObjectId().toString() }, process.env.JWT_SECRET)
+    const otherUser = jwt.sign({ id: new mongoose.Types.ObjectId().toString() }, jwtSecret)
     const denied = await realFetch(reportUrl, { headers: { cookie: "token=" + otherUser } })
     assert.equal(denied.status, 404)
 })

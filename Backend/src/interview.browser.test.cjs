@@ -34,7 +34,6 @@ test("keeps the form on failure, then opens and reloads a saved report", { timeo
         skillGaps: [],
         preparationPlan: []
     }
-    const apiOrigin = "http://localhost:3000"
     let generated = 0
     let detailGets = 0
     let resumeSent = false
@@ -44,23 +43,11 @@ test("keeps the form on failure, then opens and reloads a saved report", { timeo
     await page.setRequestInterception(true)
     page.on("request", async request => {
         const url = new URL(request.url())
-        if (url.origin !== apiOrigin) {
-            if (url.origin === origin) return request.continue()
-            return request.abort()
-        }
-        const headers = {
-            "access-control-allow-origin": origin,
-            "access-control-allow-credentials": "true"
-        }
+        if (url.origin !== origin) return request.abort()
+        if (!url.pathname.startsWith("/api/")) return request.continue()
         const respond = (status, body) => request.respond({
-            status, headers, contentType: "application/json", body: JSON.stringify(body)
+            status, contentType: "application/json", body: JSON.stringify(body)
         })
-        if (request.method() === "OPTIONS") {
-            return request.respond({
-                status: 204,
-                headers: { ...headers, "access-control-allow-methods": "GET, POST", "access-control-allow-headers": "content-type" }
-            })
-        }
         if (url.pathname === "/api/auth/get-me") {
             return signedIn
                 ? respond(200, { user: { id: "test-user" } })

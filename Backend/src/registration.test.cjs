@@ -8,9 +8,12 @@ const users = require("./models/user.model")
 const blacklist = require("./models/blacklist.model")
 
 mock.method(require("dotenv"), "config", () => ({}))
+const { readConfig } = require("./config/env")
+const createApp = require("./app")
+const { startServer } = require("./server")
 const testSecret = "registration-test-signing-key"
-process.env.JWT_SECRET = testSecret
-const app = require("./app")
+const testEnv = { NODE_ENV: "test", MONGO_URI: "mongodb://unused.test", JWT_SECRET: testSecret }
+const app = createApp(readConfig(testEnv))
 
 const details = {
     username: "sample-user",
@@ -44,13 +47,12 @@ before(async () => {
         select: async () => savedUser?.id === id ? savedUser : null
     }))
     mock.method(blacklist, "findOne", async () => null)
-    server = app.listen(0, "127.0.0.1")
+    server = app.listen(0, "0.0.0.0")
     await once(server, "listening")
     origin = "http://127.0.0.1:" + server.address().port
 })
 
 beforeEach(() => {
-    process.env.JWT_SECRET = testSecret
     savedUser = undefined
     duplicateOnInsert = false
     databaseCalls = 0
@@ -72,12 +74,13 @@ function register(body = details) {
 test("registration hashes the password and issues a session accepted by get-me", async () => {
     const response = await register()
     assert.equal(response.status, 201)
-    const { user, token } = await response.json()
+    const body = await response.json()
+    const { user } = body
     assert.deepEqual(user, { id: savedUser.id, username: details.username, email: details.email })
     assert.equal(await bcrypt.compare(details.password, savedUser.password), true)
-    assert.equal(jwt.verify(token, testSecret).id, user.id)
-
     const cookie = response.headers.get("set-cookie").split(";")[0]
+    assert.equal(jwt.verify(cookie.slice("token=".length), testSecret).id, user.id)
+    assert.equal(Object.hasOwn(body, "token"), false)
     const me = await fetch(origin + "/api/auth/get-me", { headers: { cookie } })
     assert.equal(me.status, 200)
     assert.deepEqual((await me.json()).user, user)
@@ -110,30 +113,27 @@ test("registration stops before storage for invalid input or a missing JWT secre
     assert.equal(invalid.status, 400)
     assert.equal((await invalid.json()).code, "INVALID_REGISTRATION")
 
-    delete process.env.JWT_SECRET
-    const misconfigured = await register()
-    assert.equal(misconfigured.status, 503)
-    assert.equal((await misconfigured.json()).code, "AUTH_UNAVAILABLE")
+    assert.throws(() => readConfig({ ...testEnv, JWT_SECRET: "" }), /Missing required environment variables: JWT_SECRET/)
     assert.equal(databaseCalls, 0)
 })
 
 test("startup reports an occupied port and exits without claiming to listen", async t => {
-    process.env.MONGO_URI = "mongodb://unused.test"
-    t.after(() => { delete process.env.MONGO_URI })
-    t.mock.method(mongoose, "connect", async () => mongoose)
+    const previousExitCode = process.exitCode
+    t.after(() => { process.exitCode = previousExitCode })
+    const connect = t.mock.method(mongoose, "connect", async () => mongoose)
+    t.mock.method(mongoose, "disconnect", async () => {})
     const logs = t.mock.method(console, "log", () => {})
     const errors = t.mock.method(console, "error", () => {})
-    const listen = app.listen.bind(app)
-    t.mock.method(app, "listen", (port, callback) => {
-        assert.equal(port, 3000)
-        return listen(server.address().port, "127.0.0.1", callback)
-    })
-    const exitCode = new Promise(resolve => t.mock.method(process, "exit", resolve))
+    const port = server.address().port
+    const instance = startServer(readConfig({ ...testEnv, PORT: String(port) }))
+    const [error] = await once(instance.server, "error")
+    await instance.shutdown()
 
-    require("./server")
-    assert.equal(await exitCode, 1)
-    assert.deepEqual(logs.mock.calls.map(call => call.arguments[0]), ["Connected to Database"])
+    assert.equal(error.code, "EADDRINUSE")
+    assert.equal(process.exitCode, 1)
+    assert.equal(connect.mock.callCount(), 0)
+    assert.equal(logs.mock.callCount(), 0)
     assert.deepEqual(errors.mock.calls.map(call => call.arguments[0]), [
-        "Port 3000 is already in use. Stop the existing server before restarting."
+        `Port ${port} is already in use. Stop the existing server before restarting.`
     ])
 })

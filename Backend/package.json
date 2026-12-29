@@ -9,7 +9,7 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
-    "test": "node --test src/registration.test.cjs src/interview.test.cjs",
+    "test": "node --test src/registration.test.cjs src/interview.test.cjs src/production.test.cjs",
     "test:browser": "node --test src/interview.browser.test.cjs"
   },
   "dependencies": {

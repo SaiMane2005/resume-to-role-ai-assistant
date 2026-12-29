@@ -19,10 +19,7 @@ async function registerUserController(req,res){
         throw new RequestError(400, 'INVALID_REGISTRATION', 'Please provide a username, email, and password.');
     }
 
-    const jwtSecret = process.env.JWT_SECRET;
-    if (!jwtSecret?.trim()) {
-        throw new RequestError(503, 'AUTH_UNAVAILABLE', 'Registration is temporarily unavailable. Please try again later.');
-    }
+    const { jwtSecret, cookieOptions } = req.app.locals.config;
 
     const duplicateAccount = () => new RequestError(409, 'USER_ALREADY_EXISTS', 'That username or email is already in use.');
     if (await userModel.findOne({ $or: [{ username }, { email }] })) {
@@ -39,11 +36,10 @@ async function registerUserController(req,res){
     }
 
     const token = jwt.sign({ id: user._id, username: user.username }, jwtSecret, { expiresIn: '1d' });
-    res.cookie('token', token);
+    res.cookie('token', token, cookieOptions);
     return res.status(201).json({
         message: 'User registered successfully',
-        user: { id: user._id, username: user.username, email: user.email },
-        token
+        user: { id: user._id, username: user.username, email: user.email }
     });
 }
 
@@ -54,6 +50,7 @@ async function registerUserController(req,res){
     */
 
    async function loginUserController(req,res){
+    const { jwtSecret, cookieOptions } = req.app.locals.config;
     const {email,password}=req.body || {};
     if (typeof email !== 'string' || !email.trim() || typeof password !== 'string' || !password) {
         throw new RequestError(400, 'INVALID_LOGIN', 'Enter your email and password to sign in.');
@@ -69,15 +66,15 @@ async function registerUserController(req,res){
     }
     const token=jwt.sign(
         {id:user._id,username:user.username},
-        process.env.JWT_SECRET,{expiresIn:'1d'}
+        jwtSecret,{expiresIn:'1d'}
     );
-    res.cookie('token',token);
+    res.cookie('token', token, cookieOptions);
 
     return res.status(200).json({message:'Login successful',user:{
         id:user._id,
         username:user.username,
         email:user.email
-    }, token });
+    } });
 }
 
 /**
@@ -86,14 +83,20 @@ async function registerUserController(req,res){
  * @access Public
  */
 async function logoutUserController(req,res){
-    const token=req.cookies.token;
-    if(token){
-        await tokenBlacklistModel.create({token});
-        res.clearCookie('token');
-        res.status(200).json({message:'Logout successful'});
-    }else{
-        res.status(400).json({message:'No token found in cookies'});
+    const token = req.cookies.token;
+    const { jwtSecret, cookieOptions } = req.app.locals.config;
+    if (!token) return res.status(400).json({ message: 'No token found in cookies' });
+
+    try {
+        jwt.verify(token, jwtSecret, { algorithms: ['HS256'] });
+    } catch {
+        res.clearCookie('token', cookieOptions);
+        return res.status(200).json({ message: 'Logout successful' });
     }
+
+    await tokenBlacklistModel.create({ token });
+    res.clearCookie('token', cookieOptions);
+    return res.status(200).json({ message: 'Logout successful' });
 }
 /**
  * @name getMeController
@@ -105,7 +108,7 @@ async function getMeController(req,res){
     const userId=req.user.id;
     const user=await userModel.findById(userId).select('-password');
     if (!user) {
-        res.clearCookie('token');
+        res.clearCookie('token', req.app.locals.config.cookieOptions);
         throw new RequestError(401, 'SESSION_EXPIRED', 'Your session has expired. Please sign in again.');
     }
     res.status(200).json({
