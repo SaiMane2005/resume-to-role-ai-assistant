@@ -32,6 +32,10 @@ jobs:
           cache-dependency-path: |
             Backend/package-lock.json
             Frontend/package-lock.json
+      - name: Test security monitoring and report comparison
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: python3 -m unittest discover -s .github/security-monitoring -p 'test_*.py'
       - name: Install backend dependencies
         working-directory: Backend
         env:
@@ -190,3 +194,11 @@ jobs:
           if-no-files-found: error
           overwrite: true
           retention-days: 7
+      - name: Retain the verified digest pair for weekly monitoring
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: monitoring-release
+          path: ${{ runner.temp }}/staging-release.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
