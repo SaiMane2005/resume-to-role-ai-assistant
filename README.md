@@ -2,6 +2,10 @@
 
 For deployment preparation, see the [private EC2 staging runbook and Render assessment](docs/private-deployment.md).
 
+## Run on Kubernetes
+
+The [Minikube runbook](docs/kubernetes.md) covers the private Kustomize deployment, loopback HTTPS and a disposable test stack with mocked Gemini. Staging pins the verified GHCR frontend and backend images by digest. PDF generation is disabled on Kubernetes pending verified worker isolation. The unresolved critical libxml2 finding remains a public deployment blocker.
+
 ## Run with Docker Compose
 
 Start Docker Desktop in Linux container mode, or use Docker Engine with the Compose plugin. Compose publishes the frontend at [http://localhost:8082](http://localhost:8082). Nginx serves the React build and forwards API and health requests to the backend on the project network. Only the frontend publishes a host port. MongoDB Atlas stays external.

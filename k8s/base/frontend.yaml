@@ -1,0 +1,93 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: frontend
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  progressDeadlineSeconds: 180
+  minReadySeconds: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: frontend
+  template:
+    metadata:
+      labels:
+        app: frontend
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 135
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        fsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: frontend
+          image: resume-to-role-ci-frontend:latest
+          imagePullPolicy: Never
+          command: ["nginx", "-c", "/etc/resume-nginx/nginx.conf", "-g", "daemon off;"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - name: https
+              containerPort: 8443
+          volumeMounts:
+            - name: nginx
+              mountPath: /etc/resume-nginx
+              readOnly: true
+            - name: tls
+              mountPath: /etc/resume-tls
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+          startupProbe:
+            httpGet: {scheme: HTTPS, path: /index.html, port: https}
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: {scheme: HTTPS, path: /index.html, port: https}
+            periodSeconds: 10
+            timeoutSeconds: 2
+          readinessProbe:
+            httpGet: {scheme: HTTPS, path: /index.html, port: https}
+            periodSeconds: 3
+            timeoutSeconds: 2
+            failureThreshold: 1
+          resources:
+            requests: {cpu: 50m, memory: 48Mi}
+            limits: {cpu: 250m, memory: 128Mi}
+      volumes:
+        - name: nginx
+          configMap:
+            name: frontend-nginx
+        - name: tls
+          secret:
+            secretName: frontend-tls
+            defaultMode: 0440
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: frontend
+spec:
+  type: ClusterIP
+  selector:
+    app: frontend
+  ports:
+    - name: https
+      port: 8443
+      targetPort: https

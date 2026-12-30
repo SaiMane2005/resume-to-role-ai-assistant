@@ -101,6 +101,21 @@ jobs:
         run: python3 .github/ci/compose-smoke.py
       - name: Verify deployment configuration and offline PDF worker
         run: python3 deploy/test-deployment.py
+      - name: Validate Kubernetes manifests and exercise private integration
+        run: |
+          trap 'kind delete cluster --name resume-k8s-ci' EXIT
+          kind create cluster --name resume-k8s-ci --image kindest/node:v1.34.0 --wait 120s
+          test "$(kubectl config current-context)" = kind-resume-k8s-ci
+          docker image tag resume-to-role-ci-backend:latest resume-to-role-k8s-backend:local
+          docker image tag resume-to-role-ci-frontend:latest resume-to-role-k8s-frontend:local
+          mongo='docker.io/library/mongo:8.0@sha256:409c6c0c62512e19f2b24460e17d5114ed147d555ef4b782d72c902cb816c81c'
+          docker pull "$mongo"
+          docker tag "$mongo" resume-to-role-k8s-mongo:local
+          kind load docker-image --name resume-k8s-ci \
+            resume-to-role-k8s-backend:local resume-to-role-k8s-frontend:local resume-to-role-k8s-mongo:local
+          kubectl --context kind-resume-k8s-ci create --save-config -f k8s/overlays/staging/namespace.yaml
+          kubectl --context kind-resume-k8s-ci apply --dry-run=server --validate=strict -k k8s/overlays/staging
+          python3 k8s/test-cluster.py --context kind-resume-k8s-ci
       - name: Export and scan exactly the images eligible for publication
         if: ${{ !cancelled() && steps.backend_image.outcome == 'success' && steps.frontend_image.outcome == 'success' }}
         run: python3 .github/ci/scan-images.py "$RUNNER_TEMP"

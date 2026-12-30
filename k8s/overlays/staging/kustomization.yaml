@@ -1,0 +1,22 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: resume-to-role
+resources:
+  - namespace.yaml
+  - ../../base
+# Successful main CI run 52690343306 at 4ddca97399d031802525b2161eaae4aa0b38bf45.
+images:
+  - name: resume-to-role-ci-backend
+    newName: ghcr.io/saimane2005/resume-to-role-ai-assistant-backend
+    digest: sha256:590f675c4b9c2bca05090e5956bbff0c49023cf4bd1a9feb4c32a889b8a7851e
+  - name: resume-to-role-ci-frontend
+    newName: ghcr.io/saimane2005/resume-to-role-ai-assistant-frontend
+    digest: sha256:e78ff7bf624820194554258f75bc31f0095d11d643cce4d1f4fd7ce4e03de7cd
+patches:
+  - target:
+      kind: Deployment
+      name: backend|frontend
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/imagePullPolicy
+        value: IfNotPresent
