@@ -1,0 +1,83 @@
+name: Private EC2 staging
+
+on:
+  workflow_dispatch:
+    inputs:
+      ci_run_id:
+        description: Successful main CI/CD run ID
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: private-ec2-staging
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main' && vars.ENABLE_PRIVATE_STAGING_DEPLOY == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      backend: ${{ steps.release.outputs.backend }}
+      frontend: ${{ steps.release.outputs.frontend }}
+    steps:
+      - name: Verify successful main CI run and published digest manifest
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.ci_run_id }}
+        run: |
+          [[ "$RUN_ID" =~ ^[1-9][0-9]*$ ]]
+          workflow="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci-cd.yml" --jq .id)"
+          run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID")"
+          jq -e --arg repo "$GITHUB_REPOSITORY" --argjson workflow "$workflow" \
+            '.workflow_id == $workflow and .event == "push" and .head_branch == "main" and
+             .head_repository.full_name == $repo and .status == "completed" and .conclusion == "success"' <<< "$run" >/dev/null
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name staging-release --dir "$RUNNER_TEMP/release"
+          manifest="$RUNNER_TEMP/release/staging-release.json"
+          jq -e --arg commit "$(jq -r .head_sha <<< "$run")" '.commit == $commit' "$manifest" >/dev/null
+          for app in backend frontend; do
+            digest="$(jq -er --arg app "$app" '.[$app] | select(test("^sha256:[0-9a-f]{64}$"))' "$manifest")"
+            printf '%s=%s\n' "$app" "$digest" >> "$GITHUB_OUTPUT"
+          done
+
+  deploy:
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: private-staging
+    permissions:
+      id-token: write
+    steps:
+      - name: Assume approved staging role
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          aws-region: ${{ vars.AWS_STAGING_REGION }}
+          role-to-assume: ${{ vars.AWS_STAGING_ROLE_ARN }}
+          role-duration-seconds: 900
+      - name: Apply the approved release using Systems Manager
+        env:
+          INSTANCE_ID: ${{ vars.AWS_STAGING_INSTANCE_ID }}
+          BACKEND_DIGEST: ${{ needs.verify.outputs.backend }}
+          FRONTEND_DIGEST: ${{ needs.verify.outputs.frontend }}
+        run: |
+          [[ "$INSTANCE_ID" =~ ^i-[0-9a-f]{8,17}$ ]]
+          [[ "$BACKEND_DIGEST" =~ ^sha256:[0-9a-f]{64}$ && "$FRONTEND_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          parameters="$(jq -nc --arg backend "$BACKEND_DIGEST" --arg frontend "$FRONTEND_DIGEST" '{BackendDigest:[$backend],FrontendDigest:[$frontend]}')"
+          command_id="$(aws ssm send-command --instance-ids "$INSTANCE_ID" --document-name ResumeToRoleStagingRelease --document-version '1' \
+            --timeout-seconds 90 --parameters "$parameters" --query Command.CommandId --output text)"
+          for attempt in {1..125}; do
+            status="$(aws ssm get-command-invocation --instance-id "$INSTANCE_ID" --command-id "$command_id" \
+              --query Status --output text 2>/dev/null || true)"
+            case "$status" in
+              Success) echo 'Private staging is healthy.'; exit 0 ;;
+              Failed|Cancelled|TimedOut|Cancelling) echo "Staging command status $status. Check host logs."; exit 1 ;;
+            esac
+            sleep 5
+          done
+          echo 'Timed out waiting for staging. Check the command on the host before retrying.'
+          exit 1

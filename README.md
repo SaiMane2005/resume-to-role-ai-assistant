@@ -1,5 +1,7 @@
 # Resume to Role AI Assistant
 
+For deployment preparation, see the [private EC2 staging runbook and Render assessment](docs/private-deployment.md).
+
 ## Run with Docker Compose
 
 Start Docker Desktop in Linux container mode, or use Docker Engine with the Compose plugin. Compose publishes the frontend at [http://localhost:8082](http://localhost:8082). Nginx serves the React build and forwards API and health requests to the backend on the project network. Only the frontend publishes a host port. MongoDB Atlas stays external.

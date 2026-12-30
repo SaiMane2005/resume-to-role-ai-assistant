@@ -99,6 +99,8 @@ jobs:
             org.opencontainers.image.revision=${{ github.sha }}
       - name: Verify Compose, reverse proxy, MongoDB readiness and browser regression
         run: python3 .github/ci/compose-smoke.py
+      - name: Verify deployment configuration and offline PDF worker
+        run: python3 deploy/test-deployment.py
       - name: Export and scan exactly the images eligible for publication
         if: ${{ !cancelled() && steps.backend_image.outcome == 'success' && steps.frontend_image.outcome == 'success' }}
         run: python3 .github/ci/scan-images.py "$RUNNER_TEMP"
@@ -146,8 +148,15 @@ jobs:
             docker image tag "resume-to-role-ci-$app:latest" "$prefix-$app:$GITHUB_SHA"
           done
           for app in backend frontend; do
-            docker image push "$prefix-$app:$GITHUB_SHA"
+            output="$(docker image push "$prefix-$app:$GITHUB_SHA")"
+            printf '%s\n' "$output"
+            digest="$(awk '/ digest: sha256:/ {print $(NF-2)}' <<< "$output")"
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            printf '%s\n' "$digest" > "$RUNNER_TEMP/$app.digest"
           done
+          jq -n --arg commit "$GITHUB_SHA" --arg backend "$(cat "$RUNNER_TEMP/backend.digest")" \
+            --arg frontend "$(cat "$RUNNER_TEMP/frontend.digest")" \
+            '{commit:$commit, backend:$backend, frontend:$frontend}' > "$RUNNER_TEMP/staging-release.json"
 
           main_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')"
           if [[ "$main_sha" != "$GITHUB_SHA" ]]; then
@@ -158,3 +167,11 @@ jobs:
             docker image tag "$prefix-$app:$GITHUB_SHA" "$prefix-$app:latest"
             docker image push "$prefix-$app:latest"
           done
+      - name: Record published image digests for approved staging releases
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: staging-release
+          path: ${{ runner.temp }}/staging-release.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7

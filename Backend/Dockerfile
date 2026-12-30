@@ -20,7 +20,9 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 1000 node \
     && useradd --uid 1000 --gid node --create-home --no-log-init node \
-    && install -d -o node -g node /app
+    && install -d -o node -g node /app \
+    && install -d -m 0700 -o node -g node /app/renderer-ipc \
+    && touch /app/renderer-ipc/.volume-init
 
 WORKDIR /app
 COPY --from=dependencies /usr/local/bin/node /usr/local/bin/node
