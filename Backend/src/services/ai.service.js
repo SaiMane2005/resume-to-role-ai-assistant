@@ -33,7 +33,7 @@ async function generateStructuredContent(apiKey, prompt, schema) {
         throw new RequestError(503, "AI_NOT_CONFIGURED", "AI generation is currently unavailable. Ask the app administrator to check the Gemini configuration.")
     }
 
-    const ai = new GoogleGenAI({ apiKey, httpOptions: { timeout: 90000 } })
+    const ai = new GoogleGenAI({ apiKey, apiVersion: "v1beta", httpOptions: { timeout: 90000 } })
     const { $schema, ...responseJsonSchema } = z.toJSONSchema(schema, { target: "draft-7", io: "input" })
     let response
     try {
@@ -41,6 +41,7 @@ async function generateStructuredContent(apiKey, prompt, schema) {
             model: "gemini-3-flash-preview",
             contents: prompt,
             config: {
+                automaticContinuation: false,
                 responseMimeType: "application/json",
                 responseJsonSchema
             }

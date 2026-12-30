@@ -13,7 +13,7 @@
     "test:browser": "node --test src/interview.browser.test.cjs"
   },
   "dependencies": {
-    "@google/genai": "^2.8.0",
+    "@google/genai": "3.12.0",
     "bcrypt": "^6.0.0",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.6",
