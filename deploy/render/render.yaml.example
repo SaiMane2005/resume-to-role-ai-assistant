@@ -1,0 +1,27 @@
+# Assessment only. Importing a Blueprint could create billable services.
+# Both proposed entry points are private. The platform needs a verified
+# equivalent of the networkless Chromium worker before this design can run.
+services:
+  - type: pserv
+    name: resume-staging-backend
+    runtime: image
+    plan: REPLACE_AFTER_PLATFORM_APPROVAL
+    image:
+      url: ghcr.io/saimane2005/resume-to-role-ai-assistant-backend@sha256:REPLACE_WITH_VERIFIED_DIGEST
+    dockerCommand: /bin/sh -c 'echo Renderer isolation approval required >&2; exit 1'
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: MONGO_URI
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: GOOGLE_GENAI_API_KEY
+        sync: false
+  - type: pserv
+    name: resume-staging-frontend
+    runtime: image
+    plan: REPLACE_AFTER_PLATFORM_APPROVAL
+    image:
+      url: ghcr.io/saimane2005/resume-to-role-ai-assistant-frontend@sha256:REPLACE_WITH_VERIFIED_DIGEST
+    dockerCommand: /bin/sh -c 'echo Private ingress and backend routing approval required >&2; exit 1'

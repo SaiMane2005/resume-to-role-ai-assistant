@@ -19,6 +19,7 @@ async function checkAuthentication() {
     const session = login.headers.get("set-cookie")
     assert.ok(session?.includes("HttpOnly") && session.includes("SameSite=Lax"),
         "Expected the session cookie to pass through Nginx.")
+    if (process.argv[3] === "secure") assert.ok(session.includes("; Secure"), "Expected a Secure session cookie.")
     const headers = { cookie: session.split(";")[0] }
     const me = await request("/api/auth/get-me", { headers })
     assert.equal(me.status, 200)

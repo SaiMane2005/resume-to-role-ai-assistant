@@ -1,0 +1,16 @@
+services:
+  backend:
+    image: ${DEPLOY_TEST_BACKEND_IMAGE:-resume-to-role-ci-backend:latest}
+  renderer:
+    image: ${DEPLOY_TEST_BACKEND_IMAGE:-resume-to-role-ci-backend:latest}
+  frontend:
+    image: ${DEPLOY_TEST_FRONTEND_IMAGE:-resume-to-role-ci-frontend:latest}
+    ports: !reset []
+  mongo:
+    image: mongo:8.0@sha256:409c6c0c62512e19f2b24460e17d5114ed147d555ef4b782d72c902cb816c81c
+    command: ["mongod", "--bind_ip_all"]
+    tmpfs: ["/data/db", "/data/configdb"]
+
+networks:
+  default:
+    internal: true

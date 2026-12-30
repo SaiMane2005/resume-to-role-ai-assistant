@@ -1,6 +1,6 @@
 const { GoogleGenAI } = require("@google/genai")
 const { z } = require("zod/v4")
-const puppeteer = require("puppeteer")
+const { renderPdf, requestPdf } = require("./pdf-renderer")
 const { RequestError } = require("../middlewares/error.middleware")
 
 const requiredText = z.string().trim().min(1)
@@ -75,17 +75,8 @@ Job Description: ${jobDescription}`
 }
 
 async function generatePdfFromHtml(htmlContent) {
-    const browser = await puppeteer.launch({ handleSIGINT: false, handleSIGTERM: false })
-    try {
-        const page = await browser.newPage()
-        await page.setContent(htmlContent, { waitUntil: "networkidle0" })
-        return await page.pdf({
-            format: "A4",
-            margin: { top: "20mm", bottom: "20mm", left: "15mm", right: "15mm" }
-        })
-    } finally {
-        await browser.close()
-    }
+    const socket = process.env.PDF_RENDER_SOCKET
+    return socket ? requestPdf(socket, htmlContent) : renderPdf(htmlContent)
 }
 
 async function generateResumePdf(apiKey, { resume, selfDescription, jobDescription }) {

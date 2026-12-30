@@ -1,0 +1,27 @@
+{
+  "schemaVersion": "2.2",
+  "description": "Apply verified Resume to Role image digests to private staging.",
+  "parameters": {
+    "BackendDigest": {
+      "type": "String",
+      "allowedPattern": "^sha256:[0-9a-f]{64}$",
+      "interpolationType": "ENV_VAR"
+    },
+    "FrontendDigest": {
+      "type": "String",
+      "allowedPattern": "^sha256:[0-9a-f]{64}$",
+      "interpolationType": "ENV_VAR"
+    }
+  },
+  "mainSteps": [{
+    "action": "aws:runShellScript",
+    "name": "applyRelease",
+    "inputs": {
+      "timeoutSeconds": "650",
+      "runCommand": [
+        "set -eu",
+        "/bin/bash /opt/resume-to-role/deploy/ec2/release.sh deploy \"$SSM_BackendDigest\" \"$SSM_FrontendDigest\""
+      ]
+    }
+  }]
+}

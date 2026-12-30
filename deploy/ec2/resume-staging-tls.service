@@ -1,0 +1,12 @@
+[Unit]
+Description=Resume to Role private TLS gateway
+After=network.target
+
+[Service]
+Type=simple
+ExecStartPre=/usr/sbin/nginx -t -c /opt/resume-to-role/deploy/ec2/nginx.conf
+ExecStart=/usr/sbin/nginx -c /opt/resume-to-role/deploy/ec2/nginx.conf -g "daemon off;"
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
