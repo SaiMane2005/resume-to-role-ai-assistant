@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM node:24-trixie-slim AS dependencies
+FROM node:26-trixie-slim AS dependencies
 
 ENV PUPPETEER_SKIP_DOWNLOAD=true
 
