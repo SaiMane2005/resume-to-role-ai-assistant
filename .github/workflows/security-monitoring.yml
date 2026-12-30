@@ -1,0 +1,40 @@
+name: Security monitoring
+
+on:
+  schedule:
+    - cron: '23 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+  packages: read
+
+concurrency:
+  group: security-monitoring-main
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    name: Scan verified releases and main configuration
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Scan immutable images and repository configuration
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: python3 .github/security-monitoring/monitor.py
+      - name: Retain sanitized findings and comparison baseline
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: security-monitoring
+          path: ${{ runner.temp }}/security-report.json
+          retention-days: 21
+          if-no-files-found: error
+          overwrite: true

@@ -99,6 +99,8 @@ The `CI/CD` workflow runs on pull requests targeting `main`, pushes to `main`, a
 - **Trivy** scans for vulnerable dependencies, secrets, and configuration issues. High and critical vulnerabilities with a scanner-reported fixed version block publication. High and critical secret findings or misconfigurations also block publication. Unfixed high and critical vulnerabilities appear in the Actions summary for review. The summary includes counts for lower severities. Raw scanner reports and secret match contents stay off the logs and artifact store.
 - Registry, scanner, and test errors fail the run. Investigate unresolved findings in the relevant job summary or npm audit output, then update the affected package, base image, or configuration and rerun the checks.
 
+The [security monitoring runbook](docs/security-monitoring.md) covers weekly rescans of the last verified GHCR release, vulnerability and fix-availability reports, CVE-2026-6653, and Dependabot review.
+
 ### Repository and package settings
 
 Enable GitHub Actions and permit the pinned GitHub and Docker actions in the repository or organization policy. Use the standard `ubuntu-24.04` GitHub-hosted runner. Keep the workflow default token permissions at read-only. The publish job explicitly requests `packages: write` and `contents: read` for the built-in `GITHUB_TOKEN`. Test jobs use no production secrets or custom repository secrets.
