@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM node:24-bookworm-slim AS dependencies
+FROM node:24-trixie-slim AS dependencies
 
 ENV PUPPETEER_SKIP_DOWNLOAD=true
 
@@ -9,14 +9,14 @@ COPY --chown=node:node package.json package-lock.json ./
 USER node
 RUN --mount=type=cache,target=/home/node/.npm,uid=1000,gid=1000 npm ci --omit=dev --no-audit --no-fund
 
-FROM debian:bookworm-slim
+FROM debian:trixie-slim AS runtime
 
 ENV NODE_ENV=production \
     PORT=3000 \
-    PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium
+    PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium-headless-shell
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates chromium chromium-sandbox dumb-init fonts-liberation libstdc++6 \
+    && apt-get install -y --no-install-recommends ca-certificates chromium-headless-shell dumb-init fonts-liberation \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 1000 node \
     && useradd --uid 1000 --gid node --create-home --no-log-init node \

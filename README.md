@@ -32,7 +32,9 @@ Nginx allows up to 8 MiB for the full request, including multipart fields. The b
 
 Compose applies `Backend/chromium-seccomp.json` so Chromium can create the namespaces needed for its Linux sandbox. The profile adds Chromium's user, PID, and network namespace rules to Docker's default syscall allowlist. Chromium and Node run as the image's non-root user. A Linux deployment must support unprivileged user namespaces and apply the same profile. The bundled profile is adapted from [Moby's Apache-2.0 seccomp profile](https://github.com/moby/profiles/blob/8c7b0d245fcc96dcb12ded02e1c2a976933cda90/seccomp/default.json), with the license in `Backend/chromium-seccomp.LICENSE`.
 
-The backend image uses npm to install dependencies in a build stage. Its runtime stage starts the same Node entry point used by the local `npm start` command. The frontend runtime removes unused Nginx modules, refreshes the Alpine packages, and runs Nginx as its unprivileged user.
+The backend image uses npm in its Node 24 build stage. Its Debian 13 runtime starts the same Node entry point used by local `npm start` and uses Debian's Chromium Headless Shell for rendering. The frontend runtime removes unused Nginx modules, refreshes the Alpine packages, and runs Nginx as its unprivileged user.
+
+See the [container security review](docs/container-security-review.md) for the Bookworm-to-Trixie comparison, advisory inventory, and public deployment recommendation.
 
 ## Run locally
 
@@ -82,7 +84,7 @@ Run `npm test` in `Backend` and `npm run lint` and `npm run build` in `Frontend`
 The `CI/CD` workflow runs on pull requests targeting `main`, pushes to `main`, and manual runs from the Actions tab. Only a successful push run on `main` can publish packages.
 
 1. **Test the application.** Node 24 matches the Dockerfiles. CI caches npm downloads for both lockfiles, uses `npm ci`, runs the backend test suite with mocked services, and lints and builds the frontend.
-2. **Build and test images.** Buildx builds both Linux AMD64 images and reuses GitHub Actions layer caches. Updates to the shared cache come from pushes to `main`. Compose validates quietly and starts the built images on a private, egress-disabled network with a disposable MongoDB instance. Checks cover image configuration, Nginx routing, liveness, readiness, and the browser regression against the built frontend. The browser uses the backend image’s Chromium and Compose seccomp profile. The test stack is removed after the run.
+2. **Build and test images.** Buildx builds both Linux AMD64 images and caches the application build stages. The runtime stages refresh packages from the supported distribution repositories. Updates to the shared cache come from pushes to `main`. Compose validates quietly and starts the images on a private, egress-disabled network with disposable MongoDB. Checks cover Nginx, health, readiness, cookie authentication, the browser regression, and readable PDF rendering with Chromium's renderer sandbox enabled. The test stack is removed after the run.
 3. **Scan and publish.** Trivy scans the source tree and both image archives. The publish job receives those same archives after the required checks pass. It publishes full commit-SHA tags, then updates `latest` if the commit is still the tip of `main`. Use the SHA tags to pull a matching frontend and backend.
 
 ### Security gates

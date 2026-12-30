@@ -70,6 +70,8 @@ def smoke(directory):
         compose(*up, "mongo")
         compose("exec", "-T", "backend", "node", "--input-type=module", "-", "online", input=probe, text=True)
         compose("ps")
+        chromium_probe = (ROOT / ".github/ci/chromium-probe.cjs").read_text(encoding="utf-8")
+        compose("exec", "-T", "backend", "node", "-", input=chromium_probe, text=True)
 
         dist = directory / "dist"
         dist.mkdir()
