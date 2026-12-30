@@ -75,6 +75,7 @@ jobs:
           platforms: linux/amd64
           load: true
           pull: true
+          no-cache-filters: runtime
           tags: resume-to-role-ci-backend:latest
           cache-from: type=gha,scope=resume-backend
           cache-to: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'type=gha,scope=resume-backend,mode=max' || '' }}
