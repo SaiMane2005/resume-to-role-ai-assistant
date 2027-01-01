@@ -7,6 +7,9 @@ const blacklist = require("./models/blacklist.model")
 const Report = require("./models/interviewReport.model")
 
 mock.method(require("dotenv"), "config", () => ({}))
+const pdfRequest = mock.method(require("./services/pdf-renderer"), "requestPdf", async () =>
+    Buffer.from(makePdf("Synthetic resume"))
+)
 const { readConfig } = require("./config/env")
 const createApp = require("./app")
 const jwtSecret = "mock-signing-key"
@@ -31,9 +34,10 @@ const validReport = {
 const realFetch = globalThis.fetch
 let server
 let origin
-let geminiRequest
+let geminiRequests
 let geminiStatus
 let geminiText
+let geminiContinuation
 let stored
 let failSave
 let blacklistCheck
@@ -58,10 +62,18 @@ before(async () => {
         return stored?.id === filter._id && stored.user.toString() === filter.user ? stored : null
     })
     mock.method(globalThis, "fetch", async (url, options) => {
-        assert.equal(new URL(url).hostname, "generativelanguage.googleapis.com")
-        geminiRequest = JSON.parse(options.body)
+        const endpoint = new URL(url)
+        assert.equal(endpoint.origin, "https://generativelanguage.googleapis.com")
+        assert.equal(endpoint.pathname, "/v1beta/models/gemini-3-flash-preview:generateContent")
+        geminiRequests.push(JSON.parse(options.body))
+        const continuation = geminiContinuation && geminiRequests.length === 1
+            ? { finishReason: "CONTINUATION", continuationToken: "fixture-continuation-token" }
+            : {}
         const body = geminiStatus === 200
-            ? { candidates: [{ content: { role: "model", parts: geminiText === undefined ? [] : [{ text: geminiText }] } }] }
+            ? { candidates: [{
+                content: { role: "model", parts: geminiText === undefined ? [] : [{ text: geminiText }] },
+                ...continuation
+            }] }
             : { error: { code: geminiStatus, message: "private provider detail" } }
         return Response.json(body, { status: geminiStatus })
     })
@@ -73,9 +85,10 @@ after(async () => {
 })
 
 beforeEach(() => {
-    geminiRequest = undefined
+    geminiRequests = []
     geminiStatus = 200
     geminiText = JSON.stringify(validReport)
+    geminiContinuation = false
     stored = undefined
     failSave = false
     blacklistCheck = 0
@@ -127,8 +140,10 @@ test("extracts PDF text, sends the full Gemini schema, saves the report, and fet
     assert.equal(stored.user.toString(), userId)
     assert.match(stored.resume, /React developer/)
     assert.equal(stored.jobDescription, "Build React apps")
-    assert.match(geminiRequest.contents[0].parts[0].text, /React developer/)
-    const schema = geminiRequest.generationConfig.responseJsonSchema
+    assert.equal(geminiRequests.length, 1)
+    assert.match(geminiRequests[0].contents[0].parts[0].text, /React developer/)
+    const { responseMimeType, responseJsonSchema: schema } = geminiRequests[0].generationConfig
+    assert.equal(responseMimeType, "application/json")
     assert.deepEqual(schema.required.sort(), Object.keys(validReport).sort())
     assert.equal(schema.properties.matchScore.maximum, 100)
     assert.equal(schema.properties.technicalQuestions.items.properties.question.type, "string")
@@ -147,13 +162,55 @@ test("generates a report using only a self-description", async () => {
     assert.equal(stored.selfDescription, "I build React apps.")
 })
 
+test("pins the beta endpoint and rejects partial JSON without requesting a continuation", async t => {
+    const previous = process.env.GOOGLE_GENAI_API_VERSION
+    t.after(() => {
+        if (previous === undefined) delete process.env.GOOGLE_GENAI_API_VERSION
+        else process.env.GOOGLE_GENAI_API_VERSION = previous
+    })
+    process.env.GOOGLE_GENAI_API_VERSION = "v1"
+    geminiContinuation = true
+    geminiText = '{"title":'
+
+    await expectError(await submit({ profile: "I build React apps." }), 502, "INVALID_AI_RESPONSE")
+    assert.equal(geminiRequests.length, 1)
+    assert.equal(stored, undefined)
+})
+
+test("generates a resume PDF from validated Gemini HTML in a single request", async t => {
+    const previous = process.env.PDF_RENDER_SOCKET
+    t.after(() => {
+        if (previous === undefined) delete process.env.PDF_RENDER_SOCKET
+        else process.env.PDF_RENDER_SOCKET = previous
+    })
+    process.env.PDF_RENDER_SOCKET = "fixture-renderer.sock"
+    assert.equal((await submit({ profile: "I build React apps." })).status, 201)
+    geminiRequests.length = 0
+    geminiContinuation = true
+    const html = "<h1>Synthetic resume</h1>"
+    geminiText = JSON.stringify({ html })
+
+    const response = await realFetch(origin + "/api/interview/resume/pdf/" + reportId, {
+        method: "POST",
+        headers: { cookie: "token=" + session }
+    })
+    assert.equal(response.status, 200)
+    assert.equal(response.headers.get("content-type"), "application/pdf")
+    assert.equal(response.headers.get("content-disposition"), `attachment; filename=resume_${reportId}.pdf`)
+    assert.equal(Buffer.from(await response.arrayBuffer()).toString(), makePdf("Synthetic resume"))
+    assert.equal(geminiRequests.length, 1)
+    assert.deepEqual(geminiRequests[0].generationConfig.responseJsonSchema.required, ["html"])
+    assert.equal(geminiRequests[0].generationConfig.responseMimeType, "application/json")
+    assert.deepEqual(pdfRequest.mock.calls.map(call => call.arguments), [["fixture-renderer.sock", html]])
+})
+
 test("rejects a cookie signed before secret rotation without querying MongoDB", async () => {
     const token = jwt.sign({ id: userId }, "mock-retired-key")
     const response = await submit({ profile: "I build React apps.", token })
     await expectError(response, 401, "SESSION_EXPIRED")
     assert.match(response.headers.get("set-cookie"), /^token=;/)
     assert.equal(blacklistCheck, 0)
-    assert.equal(geminiRequest, undefined)
+    assert.equal(geminiRequests.length, 0)
 })
 
 test("rejects missing fields and invalid, empty, unsupported, or oversized uploads", async () => {
@@ -169,7 +226,7 @@ test("rejects missing fields and invalid, empty, unsupported, or oversized uploa
         body: "missing multipart boundary"
     })
     await expectError(malformed, 400, "INVALID_UPLOAD")
-    assert.equal(geminiRequest, undefined)
+    assert.equal(geminiRequests.length, 0)
 })
 
 test("rejects empty, malformed, or out-of-range Gemini results before storage", async () => {
